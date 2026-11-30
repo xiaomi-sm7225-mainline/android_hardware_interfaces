@@ -97,6 +97,26 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
     if (isStubStreamOnWorker()) {
         return mStubDriver.transfer(buffer, frameCount, actualFrameCount, latencyMs);
     }
+    // The connected device changed while the stream is active (e.g. headphones
+    // unplugged during playback): move to the new ALSA device, otherwise the
+    // data keeps going to the old one until the next standby.
+    bool switchAlsaDevice = false;
+    {
+        std::lock_guard l(mLock);
+        if (mAlsaDeviceId != mCurrAlsaDeviceId && mAlsaDeviceId != kStubDeviceId) {
+            mCurrAlsaDeviceId = mAlsaDeviceId;
+            switchAlsaDevice = true;
+        }
+    }
+    if (switchAlsaDevice) {
+        LOG(DEBUG) << __func__ << ": switching to ALSA card " << mCurrAlsaDeviceId.first
+                   << " device " << mCurrAlsaDeviceId.second;
+        StreamAlsaMonoPipe::shutdown();
+        RETURN_STATUS_IF_ERROR(StreamAlsaMonoPipe::start());
+        mStartTimeNs = ::android::uptimeNanos();
+        mFramesSinceStart = 0;
+        mSkipNextTransfer = false;
+    }
     // This is a workaround for the emulator implementation which has a host-side buffer
     // and is not being able to achieve real-time behavior similar to ADSPs (b/302587331).
     if (!mSkipNextTransfer) {
