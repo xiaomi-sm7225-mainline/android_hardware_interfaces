@@ -154,12 +154,23 @@ ndk::ScopedAStatus StreamPrimary::setConnectedDevices(const ConnectedDevices& de
         mAlsaDeviceId = useStubDriver ? kStubDeviceId : getCardAndDeviceId(devices);
     }
     // Devices sharing one ALSA device (e.g. a loudspeaker and an earpiece
-    // amplifier on the same I2S link) are switched by the vendor mixer setup:
-    // publish the selected output device for it.
-    if (!mIsInput && !devices.empty()) {
-        const bool earpiece = devices[0].type.type == AudioDeviceType::OUT_SPEAKER_EARPIECE;
-        ::android::base::SetProperty("vendor.audio.primary.out_device",
-                                     earpiece ? "earpiece" : "speaker");
+    // amplifier on the same I2S link, or two microphones on one capture
+    // device) are switched by the vendor mixer setup: publish the selected
+    // device for it.
+    if (!devices.empty()) {
+        const auto type = devices[0].type.type;
+        if (mIsInput) {
+            ::android::base::SetProperty("vendor.audio.primary.in_device",
+                                         type == AudioDeviceType::IN_HEADSET ? "headset" : "mic");
+        } else {
+            ::android::base::SetProperty(
+                    "vendor.audio.primary.out_device",
+                    type == AudioDeviceType::OUT_SPEAKER_EARPIECE ? "earpiece"
+                    : type == AudioDeviceType::OUT_HEADSET ||
+                                    type == AudioDeviceType::OUT_HEADPHONE
+                            ? "headphones"
+                            : "speaker");
+        }
     }
     if (!devices.empty()) {
         auto streamDataProcessor = getContext().getStreamDataProcessor().lock();
@@ -185,16 +196,36 @@ bool StreamPrimary::isStubStream() {
 // static
 StreamPrimary::AlsaDeviceId StreamPrimary::getCardAndDeviceId(
         const std::vector<AudioDevice>& devices) {
-    if (devices.empty() || devices[0].address.getTag() != AudioDeviceAddress::id) {
+    if (devices.empty()) {
         return kDefaultCardAndDeviceId;
     }
-    std::string deviceAddress = devices[0].address.get<AudioDeviceAddress::id>();
     AlsaDeviceId cardAndDeviceId;
+    std::string deviceAddress;
+    if (devices[0].address.getTag() == AudioDeviceAddress::id) {
+        deviceAddress = devices[0].address.get<AudioDeviceAddress::id>();
+    }
     if (const size_t suffixPos = deviceAddress.rfind("CARD_");
         suffixPos == std::string::npos ||
         sscanf(deviceAddress.c_str() + suffixPos, "CARD_%d_DEV_%d", &cardAndDeviceId.first,
                &cardAndDeviceId.second) != 2) {
-        return kDefaultCardAndDeviceId;
+        // Devices connected by the framework (e.g. wired headsets) have no
+        // ALSA address: the vendor may map device types to ALSA devices with
+        // ro.vendor.audio.primary.alsa.<headphones|mic|headset_mic>=CARD,DEV.
+        const auto type = devices[0].type.type;
+        const char* name = type == AudioDeviceType::OUT_HEADSET ||
+                                           type == AudioDeviceType::OUT_HEADPHONE
+                                   ? "headphones"
+                           : type == AudioDeviceType::IN_HEADSET     ? "headset_mic"
+                           : type == AudioDeviceType::IN_MICROPHONE  ? "mic"
+                                                                     : nullptr;
+        const std::string mapping =
+                name ? ::android::base::GetProperty(
+                               std::string("ro.vendor.audio.primary.alsa.") + name, "")
+                     : "";
+        if (sscanf(mapping.c_str(), "%d,%d", &cardAndDeviceId.first,
+                   &cardAndDeviceId.second) != 2) {
+            return kDefaultCardAndDeviceId;
+        }
     }
     LOG(DEBUG) << __func__ << ": parsed with card id " << cardAndDeviceId.first << ", device id "
                << cardAndDeviceId.second;
