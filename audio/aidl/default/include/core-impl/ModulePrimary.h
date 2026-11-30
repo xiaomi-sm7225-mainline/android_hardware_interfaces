@@ -31,6 +31,9 @@ class ModulePrimary final : public Module {
 
   protected:
     ndk::ScopedAStatus getTelephony(std::shared_ptr<ITelephony>* _aidl_return) override;
+    ndk::ScopedAStatus populateConnectedDevicePort(
+            ::aidl::android::media::audio::common::AudioPort* audioPort,
+            int32_t nextPortId) override;
 
     ndk::ScopedAStatus calculateBufferSizeFrames(
             const ::aidl::android::media::audio::common::AudioFormatDescription& format,

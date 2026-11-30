@@ -40,10 +40,24 @@ using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
 using aidl::android::media::audio::common::AudioPortExt;
+using aidl::android::media::audio::common::AudioDeviceDescription;
 using aidl::android::media::audio::common::FlushFromFrameSupport;
 using aidl::android::media::audio::common::MicrophoneInfo;
 
 namespace aidl::android::hardware::audio::core {
+
+ndk::ScopedAStatus ModulePrimary::populateConnectedDevicePort(AudioPort* audioPort,
+                                                               int32_t nextPortId) {
+    // Analog wired devices (headsets, headphones) are on the same ALSA card as
+    // the speaker and use the static profiles of the mix ports: nothing to
+    // query, the connection only makes them routable.
+    if (audioPort->ext.getTag() == AudioPortExt::device &&
+        audioPort->ext.get<AudioPortExt::device>().device.type.connection ==
+                AudioDeviceDescription::CONNECTION_ANALOG) {
+        return ndk::ScopedAStatus::ok();
+    }
+    return Module::populateConnectedDevicePort(audioPort, nextPortId);
+}
 
 ndk::ScopedAStatus ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {
     if (!mTelephony) {
