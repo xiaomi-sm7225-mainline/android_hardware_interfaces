@@ -153,6 +153,14 @@ ndk::ScopedAStatus StreamPrimary::setConnectedDevices(const ConnectedDevices& de
         std::lock_guard l(mLock);
         mAlsaDeviceId = useStubDriver ? kStubDeviceId : getCardAndDeviceId(devices);
     }
+    // Devices sharing one ALSA device (e.g. a loudspeaker and an earpiece
+    // amplifier on the same I2S link) are switched by the vendor mixer setup:
+    // publish the selected output device for it.
+    if (!mIsInput && !devices.empty()) {
+        const bool earpiece = devices[0].type.type == AudioDeviceType::OUT_SPEAKER_EARPIECE;
+        ::android::base::SetProperty("vendor.audio.primary.out_device",
+                                     earpiece ? "earpiece" : "speaker");
+    }
     if (!devices.empty()) {
         auto streamDataProcessor = getContext().getStreamDataProcessor().lock();
         if (streamDataProcessor != nullptr) {
