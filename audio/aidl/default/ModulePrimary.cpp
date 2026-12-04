@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
+#include <algorithm>
+#include <cstring>
 #include <vector>
+
+#include <android-base/properties.h>
 
 #define LOG_TAG "AHAL_ModulePrimary"
 #include <Log.h>
@@ -40,7 +44,9 @@ using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
 using aidl::android::media::audio::common::AudioPortExt;
+using aidl::android::media::audio::common::AudioDevice;
 using aidl::android::media::audio::common::AudioDeviceDescription;
+using aidl::android::media::audio::common::AudioDeviceType;
 using aidl::android::media::audio::common::FlushFromFrameSupport;
 using aidl::android::media::audio::common::MicrophoneInfo;
 
@@ -57,6 +63,80 @@ ndk::ScopedAStatus ModulePrimary::populateConnectedDevicePort(AudioPort* audioPo
         return ndk::ScopedAStatus::ok();
     }
     return Module::populateConnectedDevicePort(audioPort, nextPortId);
+}
+
+ndk::ScopedAStatus ModulePrimary::setAudioPatch(const AudioPatch& in_requested,
+                                                AudioPatch* _aidl_return) {
+    RETURN_STATUS_IF_ERROR(Module::setAudioPatch(in_requested, _aidl_return));
+    updateCallRouting(*_aidl_return);
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus ModulePrimary::resetAudioPatch(int32_t in_patchId) {
+    RETURN_STATUS_IF_ERROR(Module::resetAudioPatch(in_patchId));
+    if (in_patchId == mCallRxPatchId) {
+        mCallRxPatchId = 0;
+        LOG(INFO) << __func__ << ": call downlink patch " << in_patchId << " released";
+        ::android::base::SetProperty("vendor.audio.primary.call", "off");
+    }
+    if (in_patchId == mCallTxPatchId) mCallTxPatchId = 0;
+    return ndk::ScopedAStatus::ok();
+}
+
+// During a call the audio policy connects the telephony devices directly to
+// the output and input devices (hardware bridge); the call audio itself runs
+// in the DSP. Publish the devices of these patches for the vendor setup:
+// vendor.audio.primary.call ("earpiece", "speaker", "headset" or "off") and,
+// as for streams, the output and input devices for the amplifier and
+// microphone switches.
+void ModulePrimary::updateCallRouting(const AudioPatch& patch) {
+    auto devicesOf = [this](const std::vector<int32_t>& portConfigIds) {
+        std::vector<AudioDevice> result;
+        auto& configs = getConfig().portConfigs;
+        for (const auto id : portConfigIds) {
+            auto it = findById<AudioPortConfig>(configs, id);
+            if (it != configs.end() && it->ext.getTag() == AudioPortExt::Tag::device) {
+                result.push_back(it->ext.get<AudioPortExt::Tag::device>().device);
+            }
+        }
+        return result;
+    };
+    auto hasType = [](const std::vector<AudioDevice>& devices, AudioDeviceType type) {
+        return std::any_of(devices.begin(), devices.end(),
+                           [type](const auto& d) { return d.type.type == type; });
+    };
+    const auto sources = devicesOf(patch.sourcePortConfigIds);
+    const auto sinks = devicesOf(patch.sinkPortConfigIds);
+    if (sources.empty() || sinks.empty()) {
+        // Not a device-to-device patch; if it replaced a call patch, the call
+        // routing is gone.
+        if (patch.id == mCallRxPatchId) {
+            mCallRxPatchId = 0;
+            ::android::base::SetProperty("vendor.audio.primary.call", "off");
+        }
+        if (patch.id == mCallTxPatchId) mCallTxPatchId = 0;
+        return;
+    }
+    if (hasType(sources, AudioDeviceType::IN_TELEPHONY_RX)) {
+        const char* device = "headset";
+        if (hasType(sinks, AudioDeviceType::OUT_SPEAKER_EARPIECE)) {
+            device = "earpiece";
+        } else if (hasType(sinks, AudioDeviceType::OUT_SPEAKER)) {
+            device = "speaker";
+        }
+        mCallRxPatchId = patch.id;
+        LOG(INFO) << __func__ << ": call downlink to " << device << " (patch " << patch.id << ")";
+        if (strcmp(device, "headset") != 0) {
+            ::android::base::SetProperty("vendor.audio.primary.out_device", device);
+        }
+        ::android::base::SetProperty("vendor.audio.primary.call", device);
+    }
+    if (hasType(sinks, AudioDeviceType::OUT_TELEPHONY_TX)) {
+        const char* device = hasType(sources, AudioDeviceType::IN_HEADSET) ? "headset" : "mic";
+        mCallTxPatchId = patch.id;
+        LOG(INFO) << __func__ << ": call uplink from " << device << " (patch " << patch.id << ")";
+        ::android::base::SetProperty("vendor.audio.primary.in_device", device);
+    }
 }
 
 ndk::ScopedAStatus ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {

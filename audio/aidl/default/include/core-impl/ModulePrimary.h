@@ -28,6 +28,9 @@ class ModulePrimary final : public Module {
     ndk::ScopedAStatus getFlushFromFrameSupport(
             const ::aidl::android::media::audio::common::AudioPortConfig& in_config,
             ::aidl::android::media::audio::common::FlushFromFrameSupport* _aidl_return) override;
+    ndk::ScopedAStatus setAudioPatch(const AudioPatch& in_requested,
+                                     AudioPatch* _aidl_return) override;
+    ndk::ScopedAStatus resetAudioPatch(int32_t in_patchId) override;
 
   protected:
     ndk::ScopedAStatus getTelephony(std::shared_ptr<ITelephony>* _aidl_return) override;
@@ -57,7 +60,12 @@ class ModulePrimary final : public Module {
             const ::aidl::android::media::audio::common::AudioPortConfig& portConfig) override;
 
   private:
+    void updateCallRouting(const AudioPatch& patch);
+
     ChildInterface<ITelephony> mTelephony;
+    // Device-to-device patches of a call (hardware bridge), 0 if none
+    int32_t mCallRxPatchId = 0;
+    int32_t mCallTxPatchId = 0;
 };
 
 }  // namespace aidl::android::hardware::audio::core
