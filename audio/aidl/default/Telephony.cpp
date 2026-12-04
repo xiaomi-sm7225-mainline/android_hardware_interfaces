@@ -16,7 +16,11 @@
 
 #define LOG_TAG "AHAL_Telephony"
 #include <Log.h>
+#include <android-base/properties.h>
 #include <android/binder_to_string.h>
+
+#include <cmath>
+#include <string>
 
 #include <Utils.h>
 
@@ -66,6 +70,11 @@ ndk::ScopedAStatus Telephony::setTelecomConfig(const TelecomConfig& in_config,
     }
     if (in_config.voiceVolume.has_value()) {
         mTelecomConfig.voiceVolume = in_config.voiceVolume;
+        // Only the primary module has telephony; the device applies the call
+        // volume in the output amplifiers (no DSP volume calibration).
+        ::android::base::SetProperty(
+                "vendor.audio.primary.call_volume",
+                std::to_string(std::lround(in_config.voiceVolume.value().value * 100)));
     }
     if (in_config.ttyMode != TelecomConfig::TtyMode::UNSPECIFIED) {
         mTelecomConfig.ttyMode = in_config.ttyMode;
