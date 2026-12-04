@@ -1179,24 +1179,35 @@ ndk::ScopedAStatus Module::setAudioPatch(const AudioPatch& in_requested, AudioPa
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
         }
     }
-    // Find the highest sample rate among mix port configs.
-    std::map<int32_t, AudioPortConfig*> sampleRates;
-    std::vector<AudioPortConfig*>& mixPortConfigs =
-            sources[0]->ext.getTag() == AudioPortExt::mix ? sources : sinks;
-    for (auto mix : mixPortConfigs) {
-        sampleRates.emplace(mix->sampleRate.value().value, mix);
-    }
     *_aidl_return = in_requested;
-    auto maxSampleRateIt = std::max_element(sampleRates.begin(), sampleRates.end());
-    const int32_t latencyMs = getNominalLatencyMs(*(maxSampleRateIt->second));
-    if (!calculateBufferSizeFrames(
-                 maxSampleRateIt->second->format.value(), maxSampleRateIt->second->flags.value(),
-                 latencyMs, maxSampleRateIt->first, &_aidl_return->minimumStreamBufferSizeFrames)
-                 .isOk()) {
-        if (patchesBackup.has_value()) {
-            mPatches = std::move(*patchesBackup);
+    int32_t latencyMs;
+    if (sources[0]->ext.getTag() != AudioPortExt::mix &&
+        sinks[0]->ext.getTag() != AudioPortExt::mix) {
+        // Device-to-device patch (e.g. a call bridged in hardware): no stream
+        // goes through it, so there is no buffer to size. The device port
+        // configs need not carry a format.
+        latencyMs = sinks[0]->flags.has_value() ? getNominalLatencyMs(*sinks[0]) : 0;
+        _aidl_return->minimumStreamBufferSizeFrames = 0;
+    } else {
+        // Find the highest sample rate among mix port configs.
+        std::map<int32_t, AudioPortConfig*> sampleRates;
+        std::vector<AudioPortConfig*>& mixPortConfigs =
+                sources[0]->ext.getTag() == AudioPortExt::mix ? sources : sinks;
+        for (auto mix : mixPortConfigs) {
+            sampleRates.emplace(mix->sampleRate.value().value, mix);
         }
-        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        auto maxSampleRateIt = std::max_element(sampleRates.begin(), sampleRates.end());
+        latencyMs = getNominalLatencyMs(*(maxSampleRateIt->second));
+        if (!calculateBufferSizeFrames(maxSampleRateIt->second->format.value(),
+                                       maxSampleRateIt->second->flags.value(), latencyMs,
+                                       maxSampleRateIt->first,
+                                       &_aidl_return->minimumStreamBufferSizeFrames)
+                     .isOk()) {
+            if (patchesBackup.has_value()) {
+                mPatches = std::move(*patchesBackup);
+            }
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        }
     }
     _aidl_return->latenciesMs.clear();
     _aidl_return->latenciesMs.insert(_aidl_return->latenciesMs.end(),
