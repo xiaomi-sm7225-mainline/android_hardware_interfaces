@@ -32,6 +32,8 @@ namespace aidl::android::hardware::audio::core {
 // transfer() call to be decoupled from the ALSA read/write latency.
 // Used by StreamPrimary (and any other implementation that needs the pipe path).
 class StreamAlsaMonoPipe : public StreamAlsaBase {
+    static constexpr size_t kInputPipeBuffers = 4;
+
   public:
     StreamAlsaMonoPipe(StreamContext* context, const Metadata& metadata, int readWriteRetries);
     ~StreamAlsaMonoPipe();

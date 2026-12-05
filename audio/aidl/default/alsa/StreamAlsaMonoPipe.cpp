@@ -42,7 +42,9 @@ StreamAlsaMonoPipe::~StreamAlsaMonoPipe() {
 
 ::android::sp<::android::MonoPipe> StreamAlsaMonoPipe::makeSink(bool writeCanBlock) {
     const ::android::NBAIO_Format format = getPipeFormat();
-    auto sink = ::android::sp<::android::MonoPipe>::make(mBufferSizeFrames, format, writeCanBlock);
+    // The input thread is paced by the ALSA read; slack instead of throttling.
+    const size_t frames = mIsInput ? mBufferSizeFrames * kInputPipeBuffers : mBufferSizeFrames;
+    auto sink = ::android::sp<::android::MonoPipe>::make(frames, format, writeCanBlock);
     const ::android::NBAIO_Format offers[1] = {format};
     size_t numCounterOffers = 0;
     ssize_t index = sink->negotiate(offers, 1, nullptr, numCounterOffers);
@@ -79,7 +81,7 @@ StreamAlsaMonoPipe::~StreamAlsaMonoPipe() {
         return status;
     }
     for (size_t i = 0; i < alsaDeviceProxies.size(); ++i) {
-        auto sink = makeSink(mIsInput);  // Do not block the writer when it is on our thread.
+        auto sink = makeSink(false);  // Never block: ALSA paces the input I/O thread.
         if (sink != nullptr) {
             sinks.push_back(sink);
         } else {
@@ -160,18 +162,14 @@ void StreamAlsaMonoPipe::inputIoThread(size_t idx) {
         if (int ret = proxy_read_with_retries(mAlsaDeviceProxies[idx].get(), &buffer[0], bufferSize,
                                               mReadWriteRetries);
             ret == 0) {
-            size_t bufferFramesWritten = 0;
-            while (bufferFramesWritten < mBufferSizeFrames) {
-                if (!mIoThreadIsRunning) return;
-                ssize_t framesWrittenOrError =
-                        mSinks[idx]->write(&buffer[0], mBufferSizeFrames - bufferFramesWritten);
-                if (framesWrittenOrError >= 0) {
-                    bufferFramesWritten += framesWrittenOrError;
-                } else {
-                    LOG(WARNING) << __func__ << "[" << idx
-                                 << "]: Error while writing into the pipe: "
-                                 << framesWrittenOrError;
-                }
+            if (!mIoThreadIsRunning) return;
+            ssize_t framesWrittenOrError = mSinks[idx]->write(&buffer[0], mBufferSizeFrames);
+            if (framesWrittenOrError < 0) {
+                LOG(WARNING) << __func__ << "[" << idx
+                             << "]: Error while writing into the pipe: " << framesWrittenOrError;
+            } else if (static_cast<size_t>(framesWrittenOrError) < mBufferSizeFrames) {
+                LOG(WARNING) << __func__ << "[" << idx << "]: pipe full, dropping "
+                             << mBufferSizeFrames - framesWrittenOrError << " frames";
             }
         } else {
             // Errors when the stream is being stopped are expected.
