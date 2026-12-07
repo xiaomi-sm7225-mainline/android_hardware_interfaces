@@ -50,10 +50,11 @@ class StreamPrimary : public StreamAlsaMonoPipe {
     std::vector<alsa::DeviceProfile> getDeviceProfiles() override;
     bool isStubStream();
 
+    // Must stay below the ALSA buffer (80 ms with 10 ms periods).
+    static constexpr long kOutputLeadUs = 50000;
     const bool mIsAsynchronous;
     int64_t mStartTimeNs = 0;
     long mFramesSinceStart = 0;
-    bool mSkipNextTransfer = false;
 
   private:
     using AlsaDeviceId = std::pair<int, int>;

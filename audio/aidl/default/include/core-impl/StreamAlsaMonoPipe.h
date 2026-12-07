@@ -33,6 +33,9 @@ namespace aidl::android::hardware::audio::core {
 // Used by StreamPrimary (and any other implementation that needs the pipe path).
 class StreamAlsaMonoPipe : public StreamAlsaBase {
     static constexpr size_t kInputPipeBuffers = 4;
+    // Room for a late buffer and the one that follows it, which the writer
+    // delivers back to back; with a single buffer the second one is dropped.
+    static constexpr size_t kOutputPipeBuffers = 2;
 
   public:
     StreamAlsaMonoPipe(StreamContext* context, const Metadata& metadata, int readWriteRetries);

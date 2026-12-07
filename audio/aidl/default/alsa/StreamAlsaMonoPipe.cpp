@@ -43,7 +43,7 @@ StreamAlsaMonoPipe::~StreamAlsaMonoPipe() {
 ::android::sp<::android::MonoPipe> StreamAlsaMonoPipe::makeSink(bool writeCanBlock) {
     const ::android::NBAIO_Format format = getPipeFormat();
     // The input thread is paced by the ALSA read; slack instead of throttling.
-    const size_t frames = mIsInput ? mBufferSizeFrames * kInputPipeBuffers : mBufferSizeFrames;
+    const size_t frames = mBufferSizeFrames * (mIsInput ? kInputPipeBuffers : kOutputPipeBuffers);
     auto sink = ::android::sp<::android::MonoPipe>::make(frames, format, writeCanBlock);
     const ::android::NBAIO_Format offers[1] = {format};
     size_t numCounterOffers = 0;
